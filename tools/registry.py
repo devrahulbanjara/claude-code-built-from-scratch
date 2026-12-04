@@ -55,7 +55,7 @@ class ToolRegistry:
 
         invocation = ToolInvocation(
             params=params,
-            cwd=cwd,
+            cwd=cwd or Path.cwd(),
         )
         try:
             return await tool.execute(invocation)

@@ -1,14 +1,14 @@
 from pydantic import BaseModel, Field
 
 from tools.base import Tool, ToolInvocation, ToolKind, ToolResult
-from utils.paths import is_binary_file, resolve_path
+from utils.paths import is_binary_file, is_within_directory, resolve_path
 from utils.text import count_tokens, truncate_text
 
 
 class ReadFileParams(BaseModel):
     path: str = Field(
         ...,
-        description="Path to the file to read (relative to the pwd or absoulate path)",
+        description="Path to the file to read (relative to the pwd or absolute path inside the workspace)",
     )
 
     offset: int = Field(
@@ -26,7 +26,7 @@ class ReadFileParams(BaseModel):
 
 class ReadFileTool(Tool):
     name = "read_file"
-    description = "Read the contents of a text file. Returns the file content with line numbers prefixed to each line. Use this to inspect source code, configuration, logs, or documentation before editing or answering questions about it. Accepts a relative path (resolved against the working directory) or an absolute path. For large files, use offset and limit to read specific portions. Cannot read binary files (images, executables, etc.)."
+    description = "Read the contents of a text file. Returns the file content with line numbers prefixed to each line. Use this to inspect source code, configuration, logs, or documentation before editing or answering questions about it. Accepts a relative path (resolved against the working directory) or an absolute path inside the workspace; files outside the workspace cannot be read. For large files, use offset and limit to read specific portions. Cannot read binary files (images, executables, etc.)."
     kind = ToolKind.READ
     schema = ReadFileParams
 
@@ -38,6 +38,12 @@ class ReadFileTool(Tool):
     async def execute(self, invocation: ToolInvocation) -> ToolResult:
         params = ReadFileParams(**invocation.params)
         path = resolve_path(invocation.cwd, params.path)
+
+        if not is_within_directory(path, invocation.cwd):
+            return ToolResult.error_result(
+                f"Access denied: {params.path} is outside the workspace "
+                f"({invocation.cwd.resolve()}). Only files inside the workspace can be read."
+            )
 
         if not path.exists():
             return ToolResult.error_result(f"File not found: {path}")
