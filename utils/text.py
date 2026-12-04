@@ -1,9 +1,9 @@
-from functools import lru_cache
+from functools import cache
 
 import tiktoken
 
 
-@lru_cache(maxsize=None)
+@cache
 def get_tokenizer(model: str):
 
     try:
