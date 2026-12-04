@@ -42,6 +42,15 @@ class ToolResult:
     def success_result(cls, output: str, **kwargs: Any):
         return cls(success=True, output=output, error=None, **kwargs)
 
+    def to_model_output(self) -> str:
+        """Text sent back to the model as the tool message content."""
+        if self.success:
+            return self.output
+        parts = [f"Error: {self.error or 'unknown error'}"]
+        if self.output:
+            parts.append(self.output)
+        return "\n\n".join(parts)
+
 
 @dataclass
 class ToolConfirmation:

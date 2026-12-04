@@ -1,11 +1,15 @@
 import logging
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from tools.base import Tool, ToolInvocation, ToolResult
+from tools.base import Tool, ToolConfirmation, ToolInvocation, ToolResult
 from tools.builtin import get_all_builtin_tools
 
 logger = logging.getLogger(__name__)
+
+# Asked before a mutating tool (write, shell, ...) runs. Returns True to allow.
+ConfirmCallback = Callable[[ToolConfirmation], Awaitable[bool]]
 
 
 class ToolRegistry:
@@ -38,7 +42,11 @@ class ToolRegistry:
         return [tool.to_openai_schema() for tool in self.get_tools()]
 
     async def invoke(
-        self, name: str, params: dict[str, Any], cwd: Path | None
+        self,
+        name: str,
+        params: dict[str, Any],
+        cwd: Path | None,
+        confirm: ConfirmCallback | None = None,
     ) -> ToolResult:
         tool = self.get(name)
         if tool is None:
@@ -58,6 +66,16 @@ class ToolRegistry:
             cwd=cwd or Path.cwd(),
         )
         try:
+            confirmation = await tool.get_confirmation(invocation)
+            # Mutating tools are denied unless a confirm callback approves them,
+            # so a headless run can never write files or run commands silently.
+            if confirmation is not None and (
+                confirm is None or not await confirm(confirmation)
+            ):
+                return ToolResult.error_result(
+                    f"The user did not approve running {name}.",
+                    metadata={"tool_name": name, "denied": True},
+                )
             return await tool.execute(invocation)
         except Exception as e:
             logger.exception(f"Tool {name} raised unexpected error.")
