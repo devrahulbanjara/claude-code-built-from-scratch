@@ -14,6 +14,6 @@ def is_binary_file(path: str | Path) -> bool:
             # checking for null bytes in first 8 kilobytes
             chunk = f.read(8192)
             # if present then return `True`` it is a binary file
-            return "\x00" in chunk
+            return b"\x00" in chunk
     except OSError:
         return False

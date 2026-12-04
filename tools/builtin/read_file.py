@@ -33,6 +33,7 @@ class ReadFileTool(Tool):
     MAX_FILE_SIZE_MB = 10
     MAX_FILE_SIZE = MAX_FILE_SIZE_MB * 1024 * 1024
     MAX_OUTPUT_TOKENS = 25000
+    TOKENIZER_MODEL = "gpt-4"
 
     async def execute(self, invocation: ToolInvocation) -> ToolResult:
         params = ReadFileParams(**invocation.params)
@@ -92,12 +93,13 @@ class ReadFileTool(Tool):
             ]
 
             output = "\n".join(formatted_lines)
-            token_count = count_tokens(output)
+            token_count = count_tokens(output, self.TOKENIZER_MODEL)
 
             truncated = False
             if token_count > self.MAX_OUTPUT_TOKENS:
                 output = truncate_text(
                     output,
+                    self.TOKENIZER_MODEL,
                     self.MAX_OUTPUT_TOKENS,
                     suffix=f"\n ...[truncated {total_lines} total lines]",
                 )
@@ -107,7 +109,7 @@ class ReadFileTool(Tool):
             # for eg. reading line 30 to 70 of 100
             if start_idx > 0 or end_idx < total_lines:
                 metadata_lines.append(
-                    f"Showling lines {start_idx + 1} - {end_idx} of {total_lines}"
+                    f"Showing lines {start_idx + 1} - {end_idx} of {total_lines}"
                 )
 
             if metadata_lines:

@@ -53,7 +53,7 @@ class ToolConfirmation:
 class Tool(abc.ABC):
     name: str = "base_tool"
     description: str = "Base Tool"
-    kind: ToolKind.READ
+    kind: ToolKind = ToolKind.READ
 
     def __init__(self) -> None:
         pass
@@ -74,7 +74,7 @@ class Tool(abc.ABC):
         # for pydantic
         if isinstance(schema, type) and issubclass(schema, BaseModel):
             try:
-                BaseModel(**params)
+                schema(**params)
             except ValidationError as e:
                 errors = []
                 for error in e.errors():
@@ -93,7 +93,7 @@ class Tool(abc.ABC):
 
     async def get_confirmation(
         self, invocation: ToolInvocation
-    ) -> ToolInvocation | None:
+    ) -> ToolConfirmation | None:
         if not self.is_mutating(invocation.params):
             return None
         return ToolConfirmation(
