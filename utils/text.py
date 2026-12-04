@@ -1,15 +1,25 @@
+from functools import cache
+
 import tiktoken
 
 
+@cache
 def get_tokenizer(model: str):
 
     try:
         encoding = tiktoken.encoding_for_model(model)
         return encoding.encode
     except Exception:  # noqa
+        pass
+
+    try:
         # if the user provided model throws any error, we fallback to gpt-4 tokenizer
         encoding = tiktoken.get_encoding("cl100k_base")
         return encoding.encode
+    except Exception:  # noqa
+        # tiktoken downloads encodings on first use, so this can fail offline.
+        # Returning None makes count_tokens fall back to a rough estimate.
+        return None
 
 
 def count_tokens(text: str, model: str) -> int:
