@@ -6,9 +6,33 @@ from typing import Any
 from dotenv import load_dotenv
 from openai import APIConnectionError, APIError, AsyncOpenAI, RateLimitError
 
-from client.response import StreamEvent, StreamEventType, TextDelta, TokenUsage
+from client.response import (
+    StreamEvent,
+    StreamEventType,
+    TextDelta,
+    TokenUsage,
+    ToolCall,
+)
 
 load_dotenv()
+
+DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+
+
+def get_model_name() -> str:
+    return os.getenv("MODEL") or DEFAULT_MODEL
+
+
+def _parse_usage(usage: Any) -> TokenUsage | None:
+    if not usage:
+        return None
+    details = getattr(usage, "prompt_tokens_details", None)
+    return TokenUsage(
+        prompt_tokens=usage.prompt_tokens or 0,
+        completion_tokens=usage.completion_tokens or 0,
+        total_tokens=usage.total_tokens or 0,
+        cached_tokens=getattr(details, "cached_tokens", None) or 0,
+    )
 
 
 class LLMClient:
@@ -56,10 +80,14 @@ class LLMClient:
         tools: list[dict[str, Any]] | None = None,
         stream: bool = True,
     ) -> AsyncGenerator[StreamEvent]:
-        client = self.get_client()
+        try:
+            client = self.get_client()
+        except ValueError as e:
+            yield StreamEvent(type=StreamEventType.ERROR, error=str(e))
+            return
 
         kwargs = {
-            "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+            "model": get_model_name(),
             "messages": messages,
             "stream": stream,
         }
@@ -69,16 +97,20 @@ class LLMClient:
             kwargs["tool_choice"] = "auto"
 
         for attempt in range(self._max_retries + 1):
+            # Once any part of a streamed reply has been yielded, retrying would
+            # make the caller see duplicated text, so only retry before that.
+            emitted = False
             try:
                 if stream:
                     async for response in self._stream_response(client, kwargs):
+                        emitted = True
                         yield response
                 else:
                     event = await self._non_stream_response(client, kwargs)
                     yield event
                 return
             except RateLimitError as e:
-                if attempt < self._max_retries:
+                if attempt < self._max_retries and not emitted:
                     wait_time = 2**attempt
                     await asyncio.sleep(wait_time)
                 else:
@@ -88,7 +120,7 @@ class LLMClient:
                     )
                     return
             except APIConnectionError as e:
-                if attempt < self._max_retries:
+                if attempt < self._max_retries and not emitted:
                     wait_time = 2**attempt
                     await asyncio.sleep(wait_time)
                 else:
@@ -112,13 +144,8 @@ class LLMClient:
         tool_calls: dict[int, dict[str, Any]] = {}
 
         async for chunk in response:
-            if hasattr(chunk, "usage") and chunk.usage:
-                usage = TokenUsage(
-                    prompt_tokens=chunk.usage.prompt_tokens,
-                    completion_tokens=chunk.usage.completion_tokens,
-                    total_tokens=chunk.usage.total_tokens,
-                    cached_tokens=chunk.usage.prompt_tokens_details.cached_tokens,
-                )
+            if getattr(chunk, "usage", None):
+                usage = _parse_usage(chunk.usage)
             if not chunk.choices:
                 continue
 
@@ -138,23 +165,43 @@ class LLMClient:
                 for tool_call_delta in delta.tool_calls:
                     idx = tool_call_delta.index
 
-                    if idx not in tool_calls:
-                        tool_calls[idx] = {
-                            "id": tool_call_delta.id or "",
-                            "name": "",
-                            "arguments": "",
-                        }
+                    # The first piece carries the id and name; later pieces
+                    # only append more of the JSON arguments.
+                    call = tool_calls.setdefault(
+                        idx, {"id": "", "name": "", "arguments": ""}
+                    )
+                    if tool_call_delta.id:
+                        call["id"] = tool_call_delta.id
+                    function = tool_call_delta.function
+                    if function and function.name:
+                        call["name"] += function.name
+                    if function and function.arguments:
+                        call["arguments"] += function.arguments
 
         yield StreamEvent(
             type=StreamEventType.MESSAGE_COMPLETE,
             finish_reason=finish_reason,
             usage=usage,
+            tool_calls=[
+                ToolCall(
+                    call_id=call["id"] or f"call_{idx}",
+                    name=call["name"],
+                    arguments=call["arguments"],
+                )
+                for idx, call in sorted(tool_calls.items())
+            ],
         )
 
     async def _non_stream_response(
         self, client: AsyncOpenAI, kwargs: dict[str, Any]
     ) -> StreamEvent:
         response = await client.chat.completions.create(**kwargs)
+        if not response.choices:
+            # Overloaded free models sometimes answer with no choices at all.
+            return StreamEvent(
+                type=StreamEventType.ERROR,
+                error="The model returned an empty response (no choices)",
+            )
         choice = response.choices[0]
         message = choice.message
 
@@ -163,18 +210,17 @@ class LLMClient:
         if message.content:
             text_delta = TextDelta(content=message.content)
 
-        usage = None
-        if response.usage:
-            usage = TokenUsage(
-                prompt_tokens=response.usage.prompt_tokens,
-                completion_tokens=response.usage.completion_tokens,
-                total_tokens=response.usage.total_tokens,
-                cached_tokens=response.usage.prompt_tokens_details.cached_tokens,
-            )
-
         return StreamEvent(
             type=StreamEventType.MESSAGE_COMPLETE,
             text_delta=text_delta,
             finish_reason=choice.finish_reason,
-            usage=usage,
+            usage=_parse_usage(response.usage),
+            tool_calls=[
+                ToolCall(
+                    call_id=tool_call.id,
+                    name=tool_call.function.name,
+                    arguments=tool_call.function.arguments or "",
+                )
+                for tool_call in message.tool_calls or []
+            ],
         )
