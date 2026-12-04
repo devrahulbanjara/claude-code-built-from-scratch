@@ -59,3 +59,15 @@ class TUI:
 
     def stream_assistant_delta(self, content: str) -> None:
         self.console.print(content, end="", markup=False)
+
+    def tool_call_start(self, name: str, arguments: dict) -> None:
+        args = ", ".join(f"{key}={value!r}" for key, value in arguments.items())
+        self.console.print(Text(f"> {name}({args})", style="tool"))
+
+    def tool_call_complete(
+        self, name: str, success: bool, error: str | None = None
+    ) -> None:
+        if success:
+            self.console.print(Text(f"  {name} done", style="success"))
+        else:
+            self.console.print(Text(f"  {name} failed: {error}", style="error"))

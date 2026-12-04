@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 
@@ -35,9 +35,30 @@ class TokenUsage:
 
 
 @dataclass
+class ToolCall:
+    """A complete tool call requested by the model.
+
+    `arguments` is the raw JSON string exactly as the model produced it; the
+    agent parses it so that malformed JSON can be reported back to the model.
+    """
+
+    call_id: str
+    name: str
+    arguments: str = ""
+
+    def to_openai(self) -> dict:
+        return {
+            "id": self.call_id,
+            "type": "function",
+            "function": {"name": self.name, "arguments": self.arguments},
+        }
+
+
+@dataclass
 class StreamEvent:
     type: StreamEventType
     text_delta: TextDelta | None = None
     error: str | None = None
     finish_reason: str | None = None
     usage: TokenUsage | None = None
+    tool_calls: list[ToolCall] = field(default_factory=list)
